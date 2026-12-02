@@ -5,8 +5,9 @@
 <script>try{var m=localStorage.getItem("ls_mode");if(m==="dark"||(!m&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("dark")}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AmiRials</title>
-<link rel="icon" href="https://i.postimg.cc/zvjMdhbh/Logo-Ami-Rials.png">
-<link rel="apple-touch-icon" href="https://i.postimg.cc/zvjMdhbh/Logo-Ami-Rials.png">
+<link rel="icon" href="https://amirials.github.io/app/favicon.png">
+<link rel="apple-touch-icon" href="https://amirials.github.io/app/favicon.png">
+<link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#ff5a1f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -68,7 +69,12 @@ html.dark .swal2-input,html.dark .swal2-textarea{background:#2a2440;color:var(--
 <script>
 /* ===== ตั้งค่า: URL ของ Apps Script Web App ===== */
 const API = 'https://script.google.com/macros/s/AKfycbz6yMFmlJBoJCqjzI7qX_mJkWxEZp-Nbqz0Z2luwqFbvl6KakJGsN9QbqSVlplG0tmM/exec';
-const LOGO = 'https://i.postimg.cc/zvjMdhbh/Logo-Ami-Rials.png';
+const LOGO = 'https://amirials.github.io/app/favicon.png';
+/* ===== ตั้งค่า Firebase (Push Notification) — วางค่าจาก Firebase Console > Project settings > General > Your apps (Web) =====
+   ต้องใช้ค่าชุดเดียวกันกับไฟล์ firebase-messaging-sw.js */
+const FB_CFG = {apiKey: 'วางค่า apiKey', authDomain: 'amirials.firebaseapp.com', projectId: 'amirials', messagingSenderId: '271849780488', appId: 'วางค่า appId'};
+const VAPID = 'BO7iyx3_X2bCvYzJh9OGGquk8vZwGpW5kv8wRm0JRJIJkosQ3_Fjt42aW8FEgBHE5OHaxIDo-ntA5ZC1U-G6-wo';
+const FBV = '10.12.2';
 const QS = new URLSearchParams(location.search);
 const PUB = QS.get('id') || '', REF = (QS.get('ref') || '').trim().replace(/^@/, '');
 const BASE = location.origin + location.pathname;
@@ -99,7 +105,7 @@ let T = st.get('ls_token'), S = {}, STAT = {}, B = [], ME = null, ME_T = 0, tab 
 try { S = JSON.parse(st.get('ls_S') || '{}') || {}; } catch (e) {}
 
 /* เรียก Apps Script Web App (POST แบบ text/plain เพื่อเลี่ยง CORS preflight) — คำสั่งอ่านข้อมูลลองซ้ำอัตโนมัติ 1 ครั้งเมื่อเน็ตสะดุด */
-const READS = new Set(['init', 'cfg', 'me', 'ping', 'badge', 'mission', 'getMission', 'myPosts', 'history', 'shareStats', 'publicPage', 'previewUrl', 'dash', 'users', 'payments', 'allPosts', 'banners', 'revenue', 'superStats', 'getSettings']);
+const READS = new Set(['init', 'cfg', 'me', 'ping', 'badge', 'mission', 'getMission', 'myPosts', 'history', 'shareStats', 'publicPage', 'previewUrl', 'dash', 'users', 'payments', 'allPosts', 'banners', 'revenue', 'superStats', 'getSettings', 'notifList']);
 const call = async (a, p = {}) => {
   let r = null;
   for (let i = 0, n = READS.has(a) ? 2 : 1; i < n && !r; i++) {
@@ -146,6 +152,31 @@ const payBox = amt => {
 };
 async function ensureS() { if (S.regFee) return; try { const r = await call('cfg'); S = r.s || S; st.set('ls_S', JSON.stringify(S)); } catch (e) {} }
 
+/* ---------- PUSH NOTIFICATION (Firebase Cloud Messaging) ---------- */
+let PON = false, PREADY = false;
+const loadJs = src => new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
+const pushUI = () => document.querySelectorAll('.pushB').forEach(b => { b.classList.toggle('mint', PON); b.classList.toggle('ghost', !PON); });
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const pushPlat = () => isIOS() ? 'ios' : /android/i.test(navigator.userAgent) ? 'android' : 'web';
+async function enablePush(silent) {
+  try {
+    if (isIOS() && !isStandalone()) { if (!silent) await Swal.fire({icon: 'info', title: 'iPhone/iPad ต้องติดตั้งแอปก่อน', html: 'เปิดเว็บนี้ด้วย <b>Safari</b> แตะปุ่มแชร์ → <b>เพิ่มลงในหน้าจอโฮม</b> แล้วเปิดแอปจากไอคอนบนหน้าจอโฮม จากนั้นกดปุ่มแจ้งเตือนอีกครั้ง<br><span class="text-sm">(ต้องใช้ iOS 16.4 ขึ้นไป)</span>', confirmButtonColor: '#ff5a1f'}); return; }
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) { if (!silent) Swal.fire({icon: 'info', title: 'อุปกรณ์นี้ไม่รองรับการแจ้งเตือน', text: 'กรุณาอัปเดตเบราว์เซอร์ หรือใช้ Chrome/Safari เวอร์ชันล่าสุด', confirmButtonColor: '#ff5a1f'}); return; }
+    if (String(FB_CFG.apiKey).indexOf('วางค่า') === 0) { if (!silent) toast('ยังไม่ได้ตั้งค่า Firebase ใน index.html', 'warning'); return; }
+    if (Notification.permission === 'denied') { if (!silent) Swal.fire({icon: 'warning', title: 'การแจ้งเตือนถูกบล็อก', text: 'เปิดสิทธิ์แจ้งเตือนของเว็บนี้ในการตั้งค่าเบราว์เซอร์/ระบบ แล้วลองใหม่', confirmButtonColor: '#ff5a1f'}); return; }
+    if (Notification.permission !== 'granted') { if (silent) return; const p = await Notification.requestPermission(); if (p !== 'granted') return toast('ไม่ได้อนุญาตการแจ้งเตือน', 'info'); }
+    if (!window.firebase) { await loadJs(`https://www.gstatic.com/firebasejs/${FBV}/firebase-app-compat.js`); await loadJs(`https://www.gstatic.com/firebasejs/${FBV}/firebase-messaging-compat.js`); }
+    if (!firebase.apps.length) firebase.initializeApp(FB_CFG);
+    const reg = await navigator.serviceWorker.register('firebase-messaging-sw.js'); await navigator.serviceWorker.ready;
+    const msg = firebase.messaging(), tk = await msg.getToken({vapidKey: VAPID, serviceWorkerRegistration: reg});
+    if (!tk) throw new Error('ขอ token ไม่สำเร็จ');
+    if (!PREADY) { PREADY = true; msg.onMessage(pl => { const n = pl.notification || {}; Swal.fire({toast: true, position: 'top', icon: 'info', title: n.title || 'แจ้งเตือน', text: n.body || '', showConfirmButton: false, timer: 8000}); if (ME && ME.u.role !== 'user') pollBadge(); }); }
+    await call('savePush', {token: tk, platform: pushPlat()}); st.set('ls_pt', tk); PON = true; pushUI();
+    if (!silent) toast('เปิดการแจ้งเตือนบนเครื่องนี้แล้ว');
+  } catch (e) { if (!silent) Swal.fire({icon: 'error', title: 'เปิดแจ้งเตือนไม่สำเร็จ', text: e.message === 'NET' ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' : e.message, confirmButtonColor: '#ff5a1f'}); }
+}
+
 async function boot() {
   if (PUB) { pubView(); return; }
   const r = await P_INIT; if (r.d) { S = r.d.s || S; B = r.d.banners || []; STAT = r.d; st.set('ls_S', JSON.stringify(S)); }
@@ -164,11 +195,10 @@ function retryView() { frame(`<div class="space-y-3 text-center"><h2 class="text
 
 /* ---------- INSTALL (ทางลัดเข้าแอป) ---------- */
 let DP = null; addEventListener('beforeinstallprompt', e => { e.preventDefault(); DP = e; });
-try { const mf = {name: 'AmiRials', short_name: 'AmiRials', start_url: BASE, display: 'standalone', background_color: '#fff7ef', theme_color: '#ff5a1f', icons: [{src: LOGO, sizes: '512x512', type: 'image/png'}]}; const l = document.createElement('link'); l.rel = 'manifest'; l.href = URL.createObjectURL(new Blob([JSON.stringify(mf)], {type: 'application/manifest+json'})); document.head.appendChild(l); } catch (e) {}
 async function installApp() {
   if (DP) { DP.prompt(); await DP.userChoice; DP = null; return; }
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  await Swal.fire({title: 'ติดตั้งบนอุปกรณ์', imageUrl: LOGO, imageWidth: 72, imageHeight: 72, html: ios ? '<b>iPhone/iPad (Safari)</b><br>แตะปุ่มแชร์ → <b>เพิ่มลงในหน้าจอโฮม</b><br><span class="text-sm">ช่วยให้ล็อกอินค้างได้นานขึ้นบน iOS</span>' : '<b>Android / คอมพิวเตอร์ (Chrome, Edge)</b><br>เมนู ⋮ → <b>ติดตั้งแอป</b> / <b>เพิ่มลงหน้าจอหลัก</b> / <b>สร้างทางลัด</b>', confirmButtonText: 'เข้าใจแล้ว', confirmButtonColor: '#ff5a1f'});
+  await Swal.fire({title: 'ติดตั้งบนอุปกรณ์', imageUrl: LOGO, imageWidth: 72, imageHeight: 72, html: ios ? '<b>iPhone/iPad (Safari)</b><br>แตะปุ่มแชร์ → <b>เพิ่มลงในหน้าจอโฮม</b><br><span class="text-sm">ช่วยให้ล็อกอินค้างได้นานขึ้น และรับการแจ้งเตือนบน iOS ได้</span>' : '<b>Android / คอมพิวเตอร์ (Chrome, Edge)</b><br>เมนู ⋮ → <b>ติดตั้งแอป</b> / <b>เพิ่มลงหน้าจอหลัก</b> / <b>สร้างทางลัด</b>', confirmButtonText: 'เข้าใจแล้ว', confirmButtonColor: '#ff5a1f'});
 }
 const showSlip = url => Swal.fire({imageUrl: url, imageAlt: 'สลิปการโอน', imageWidth: '100%', width: 440, showCloseButton: true, showConfirmButton: false});
 
@@ -193,11 +223,11 @@ async function doFinish(tk) {
   const g = i => $('#' + i) ? $('#' + i).value : ''; const r = await busy(() => call('finish', {ticket: tk, password: g('np'), fullName: g('fn'), username: g('un'), phone: g('ph'), province: g('pv'), ref: g('rf'), slip: SLIP}));
   if (!r) return; await Swal.fire({icon: 'success', title: r.mode === 'reset' ? 'เปลี่ยนรหัสผ่านแล้ว' : 'ส่งใบสมัครแล้ว', text: r.mode === 'reset' ? 'เข้าสู่ระบบด้วยรหัสใหม่ได้เลย' : 'รอแอดมินตรวจสลิปและอนุมัติ จึงจะเข้าสู่ระบบได้', confirmButtonColor: '#ff5a1f'}); loginView();
 }
-async function logout() { try { await call('logout', {t: T}); } catch (e) {} st.del('ls_token'); T = ''; ME = null; ME_T = 0; tab = ''; BADGE = {users: 0, pays: 0}; Object.keys(VC).forEach(k => delete VC[k]); loginView(); }
+async function logout() { try { await call('logout', {t: T, pt: st.get('ls_pt')}); } catch (e) {} st.del('ls_token'); st.del('ls_pt'); T = ''; ME = null; ME_T = 0; tab = ''; PON = false; window.__pq = 0; BADGE = {users: 0, pays: 0}; Object.keys(VC).forEach(k => delete VC[k]); loginView(); }
 
 /* ---------- SHELL ---------- */
 const isAd = () => ME.u.role !== 'user';
-const TABS = {user: [['profile', 'โปรไฟล์', 'user'], ['mission', 'ภารกิจ', 'check'], ['posts', 'โพสต์', 'link'], ['history', 'ประวัติ', 'hist'], ['share', 'แชร์ลิงก์', 'share']], admin: [['dash', 'แดชบอร์ด', 'chart'], ['users', 'สมาชิก', 'users'], ['pay', 'ตรวจสลิป', 'pay'], ['aposts', 'โพสต์ทั้งหมด', 'list'], ['myposts', 'โพสต์ของฉัน', 'link'], ['banners', 'แบนเนอร์', 'img']], sa: [['sa', 'Superadmin', 'shield'], ['settings', 'ตั้งค่า', 'cog']]};
+const TABS = {user: [['profile', 'โปรไฟล์', 'user'], ['mission', 'ภารกิจ', 'check'], ['posts', 'โพสต์', 'link'], ['history', 'ประวัติ', 'hist'], ['share', 'แชร์ลิงก์', 'share']], admin: [['dash', 'แดชบอร์ด', 'chart'], ['users', 'สมาชิก', 'users'], ['pay', 'ตรวจสลิป', 'pay'], ['aposts', 'โพสต์ทั้งหมด', 'list'], ['myposts', 'โพสต์ของฉัน', 'link'], ['banners', 'แบนเนอร์', 'img']], sa: [['sa', 'Superadmin', 'shield'], ['settings', 'ตั้งค่า', 'cog'], ['notif', 'ส่งแจ้งเตือน', 'bell']]};
 function renewView() {
   const r = ME.ref || {disc: 0, pay: S.regFee};
   frame(`<div class="space-y-3 text-center"><h2 class="text-xl font-semibold">สมาชิกหมดอายุ</h2><p class="text-sm text-gray-500">ต่ออายุสมาชิก ${esc(r.fee || S.renewFee || S.regFee)} บาท (แยกจากค่าแชร์ลิงก์)${ME.u.memberUntil ? '<br>หมดอายุเมื่อ ' + esc(ME.u.memberUntil) : ''}</p>${r.disc > 0 ? `<div class="rounded-xl bg-emerald-50 text-emerald-700 text-sm p-3">${ic('gift', 'w-4 h-4 inline')} ส่วนลดจากการแนะนำเพื่อน -${r.disc} บาท<br>ชำระเพียง <b>${r.pay} บาท</b></div>` : ''}<button class="btn w-full" onclick="payMember()">ชำระเงินและแนบสลิป</button><button class="btn ghost w-full" onclick="logout()">ออกจากระบบ</button></div>`);
@@ -208,7 +238,7 @@ function shell() {
   tab = tab || (sa ? 'sa' : ad ? 'dash' : 'profile');
   const ts = sa ? TABS.sa.concat(TABS.admin) : ad ? TABS.admin : TABS.user;
   const brand = `<img src="${LOGO}" class="w-8 h-8 rounded-lg object-cover"><b class="text-lg" style="color:var(--or)">${esc(S.siteName)}</b><span class="text-xs text-emerald-600 flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></i><b id="onl">${STAT.online || 1}</b></span>`;
-  const act = `<button class="btn ghost sm" onclick="installApp()">${ic('dl', 'w-4 h-4')}${ad ? ' ติดตั้งบนอุปกรณ์' : ''}</button><button class="btn ghost sm" onclick="logout()">${ic('out', 'w-4 h-4')} ออก</button>`;
+  const act = `<button class="pushB btn ghost sm" onclick="enablePush()" aria-label="เปิดการแจ้งเตือน">${ic('bell', 'w-4 h-4')}${ad ? ' เปิดแจ้งเตือนบนเครื่องนี้' : ''}</button><button class="btn ghost sm" onclick="installApp()">${ic('dl', 'w-4 h-4')}${ad ? ' ติดตั้งบนอุปกรณ์' : ''}</button><button class="btn ghost sm" onclick="logout()">${ic('out', 'w-4 h-4')} ออก</button>`;
   const bell = `<button class="btn ghost sm relative" onclick="bellClick()" aria-label="แจ้งเตือน">${ic('bell')}<span class="bellN absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[11px] font-bold rounded-full min-w-[20px] h-5 px-1 items-center justify-center" style="display:none">0</span></button>`;
   const head = ad ? `<div class="flex items-center gap-2"><button class="btn ghost sm" onclick="menu(true)" aria-label="เมนู">${ic('menu')}</button>${brand}</div><div class="flex gap-2">${modeBtn()}${bell}</div>` : `<div class="flex items-center gap-2">${brand}</div><div class="flex gap-2">${modeBtn()}${act}</div>`;
   const drawer = ad ? `<div id="ov" class="fixed inset-0 z-40 bg-black/40 opacity-0 pointer-events-none transition-opacity duration-300" onclick="menu(false)"></div>
@@ -218,7 +248,8 @@ function shell() {
 <div class="p-3 border-t border-orange-100 flex flex-col gap-2">${act}</div></aside>` : '';
   const bottom = !ad ? `<nav class="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-orange-100" style="padding-bottom:env(safe-area-inset-bottom)"><div class="max-w-3xl mx-auto grid grid-cols-5">${ts.map(t => `<button class="flex flex-col items-center gap-0.5 py-2 text-[11px] ${t[0] === tab ? 'text-orange-600 font-semibold' : 'text-gray-500'}" onclick="go('${t[0]}')"><span class="px-4 py-1 rounded-full transition ${t[0] === tab ? 'bg-orange-100' : ''}">${ic(t[2], 'w-5 h-5')}</span>${t[1]}</button>`).join('')}</div></nav>` : '';
   $('#app').innerHTML = `<header class="sticky top-0 z-20 bg-white/90 backdrop-blur border-b border-orange-100"><div class="max-w-3xl mx-auto flex items-center justify-between px-4 py-3">${head}</div></header><main id="main" class="max-w-3xl mx-auto p-4 space-y-4 ${ad ? '' : 'pb-28'}"></main>${drawer}${bottom}`;
-  render();
+  render(); pushUI();
+  if (!window.__pq) { window.__pq = 1; setTimeout(() => enablePush(true), 1500); }   // ถ้าเคยอนุญาตแจ้งเตือนแล้ว ให้ลงทะเบียนอุปกรณ์/รีเฟรช token เงียบๆ
   if (ad) { updateBadge(BADGE); pollBadge(); if (!window.__bg) window.__bg = setInterval(pollBadge, 20000); }
 }
 function menu(o) { const d = $('#dr'), v = $('#ov'); if (!d) return; d.classList.toggle('-translate-x-full', !o); v.classList.toggle('opacity-0', !o); v.classList.toggle('pointer-events-none', !o); }
@@ -325,7 +356,7 @@ ${S.adminFb ? `<a class="btn ghost w-full" href="${esc(S.adminFb)}" target="_bla
     const s = await call('superStats'), c = (n, v, i) => `<div class="box flex items-center gap-3"><span class="rounded-full p-3 text-white" style="background:var(--ink)">${ic(i)}</span><div><div class="text-2xl font-bold">${v}</div><div class="text-sm text-gray-500">${n}</div></div></div>`;
     return `<div class="grid grid-cols-2 gap-4">${c('ออนไลน์ตอนนี้', s.online, 'users')}${c('เข้าชมวันนี้', s.viewsToday, 'chart')}${c('เข้าชมทั้งหมด', s.views, 'chart')}${c('สมาชิก (user)', s.users, 'user')}${c('จ่ายค่าสมาชิกแล้ว (ครั้ง)', s.memberPaid, 'pay')}${c('จ่ายค่าแชร์ลิงก์แล้ว (ครั้ง)', s.sharePaid, 'share')}${c('โพสต์ทั้งหมด', s.posts, 'link')}${c('ภารกิจที่ทำแล้ว', s.missions, 'check')}</div>
 <div class="box space-y-4 mt-3"><div class="font-semibold">จัดการแอดมิน</div>${s.admins.map(a => `<div class="flex justify-between items-center text-sm"><span>@${esc(a.username)} <span class="text-gray-500">${esc(a.email)}</span></span><button class="btn ghost sm" onclick="urole('${a.id}','user')">ลดเป็น user</button></div>`).join('') || '<div class="text-sm text-gray-400">ยังไม่มีแอดมิน</div>'}<div class="flex gap-2">${inp('nadm', 'อีเมลหรือ username ที่จะตั้งเป็นแอดมิน')}<button class="btn sm" onclick="makeAdm()">เพิ่ม</button></div></div>
-<div class="box text-sm text-gray-600 space-y-1 mt-3"><div class="font-semibold text-gray-800">สิทธิ์ Superadmin (สูงสุด)</div><div>• จัดการแอดมินและสมาชิกทุกคน: อนุมัติ ระงับ ลบ ต่ออายุ ตั้งรหัสผ่านใหม่ (แท็บสมาชิก)</div><div>• ตั้งค่าระบบ ค่าสมาชิก ค่าแชร์ลิงก์ โควตาโพสต์ฟรี ส่วนลดผู้แนะนำ บัญชีรับเงิน (แท็บตั้งค่า)</div><div>• ใช้แดชบอร์ด ตรวจสลิป โพสต์ แบนเนอร์ ได้ครบเหมือนแอดมิน</div></div>`;
+<div class="box text-sm text-gray-600 space-y-1 mt-3"><div class="font-semibold text-gray-800">สิทธิ์ Superadmin (สูงสุด)</div><div>• จัดการแอดมินและสมาชิกทุกคน: อนุมัติ ระงับ ลบ ต่ออายุ ตั้งรหัสผ่านใหม่ (แท็บสมาชิก)</div><div>• ตั้งค่าระบบ ค่าสมาชิก ค่าแชร์ลิงก์ โควตาโพสต์ฟรี ส่วนลดผู้แนะนำ บัญชีรับเงิน (แท็บตั้งค่า)</div><div>• ส่งแจ้งเตือน Push ถึงผู้ใช้ทุกคน ทันทีหรือตั้งเวลาอัตโนมัติ (แท็บส่งแจ้งเตือน)</div><div>• ใช้แดชบอร์ด ตรวจสลิป โพสต์ แบนเนอร์ ได้ครบเหมือนแอดมิน</div></div>`;
   },
   async dash() { const [d, rv] = await Promise.all([call('dash'), call('revenue')]); const c = (n, v, i) => `<div class="box flex items-center gap-3"><span class="rounded-full p-3 text-white" style="background:var(--or)">${ic(i)}</span><div><div class="text-2xl font-bold">${v}</div><div class="text-sm text-gray-500">${n}</div></div></div>`; return `<div class="grid grid-cols-2 gap-4">${c('สมาชิกทั้งหมด', d.total, 'users')}${c('สมัครใหม่วันนี้', d.newToday, 'plus')}${c('เคลื่อนไหววันนี้', d.activeToday, 'chart')}${c('รออนุมัติ', d.pending, 'check')}${c('ออนไลน์ตอนนี้', d.online, 'users')}${c('เข้าชมวันนี้ / ทั้งหมด', d.viewsToday + ' / ' + d.views, 'chart')}</div>${d.payPending ? `<div class="box text-sm">มีสลิปต่ออายุรอตรวจ ${d.payPending} รายการ</div>` : ''}${revHtml(rv)}`; },
   async users() { const l = await call('users'); return l.map(u => `<div class="box space-y-2"><div class="flex justify-between"><div><b>@${esc(u.username)}</b> <span class="text-xs px-2 py-0.5 rounded-full bg-orange-100">${esc(u.role)}</span><div class="text-sm text-gray-500">${esc(u.fullName)} • ${esc(u.phone)} • ${esc(u.province)}<br>${esc(u.email)}${u.refBy ? `<br>แนะนำโดย @${esc(u.refBy)}` : ''}</div></div><span class="text-xs text-gray-400">สมาชิกถึง ${esc(u.memberUntil || '-')}</span> <span class="text-xs font-medium ${u.status === 'approved' ? 'text-emerald-600' : 'text-orange-600'}">${esc(u.status)}</span></div>${u.slip ? `<button class="btn ghost sm" onclick="showSlip('${u.slip}')">${ic('img', 'w-4 h-4')} ดูสลิป</button>` : ''}<div class="flex flex-wrap gap-2">${u.status !== 'approved' ? `<button class="btn mint sm" onclick="ust('${u.id}','approved')">อนุมัติ</button>` : `<button class="btn ghost sm" onclick="ust('${u.id}','rejected')">ระงับ</button>`}${u.status === 'pending' ? `<button class="btn ghost sm" onclick="ust('${u.id}','rejected')">ปฏิเสธ</button>` : ''}${ME.u.role === 'superadmin' && u.role !== 'superadmin' ? `<button class="btn ghost sm" onclick="urole('${u.id}','${u.role === 'admin' ? 'user' : 'admin'}')">${u.role === 'admin' ? 'ลดเป็น user' : 'ตั้งเป็น admin'}</button>` : ''}${ME.u.role === 'superadmin' ? `<button class="btn ghost sm" onclick="uext('${u.id}','member')">+30 วันสมาชิก</button><button class="btn ghost sm" onclick="uext('${u.id}','share')">+30 วันแชร์</button><button class="btn ghost sm" onclick="upass('${u.id}')">ตั้งรหัสใหม่</button>` : ''}${u.role !== 'superadmin' ? `<button class="btn ghost sm" onclick="udel('${u.id}')">${ic('trash', 'w-4 h-4')}</button>` : ''}</div></div>`).join(''); },
@@ -342,6 +373,15 @@ ${S.adminFb ? `<a class="btn ghost w-full" href="${esc(S.adminFb)}" target="_bla
 <div id="bkBox" class="space-y-3 ${bank ? '' : 'hidden'}"><label class="block text-sm text-gray-600">ชื่อธนาคาร${inp('s_bankName', 'เช่น กสิกรไทย', 'text', s.bankName)}</label><label class="block text-sm text-gray-600">ชื่อบัญชี${inp('s_bankAccName', '', 'text', s.bankAccName)}</label><label class="block text-sm text-gray-600">เลขบัญชี${inp('s_bankAccNo', '', 'text', s.bankAccNo)}</label>
 <div class="text-sm text-gray-600">รูป QR Code บัญชี<div class="mt-2"><img id="bqp" src="${esc(s.bankQr || '')}" class="${s.bankQr ? '' : 'hidden'} mx-auto max-h-48 rounded-xl mb-2"><div class="flex gap-2 justify-center"><button type="button" class="btn ghost sm" onclick="pick(d=>{BQR=d;BQX=false;$('#bqp').src=d;$('#bqp').classList.remove('hidden')},900)">${ic('img', 'w-4 h-4')} อัปโหลด QR</button><button type="button" class="btn ghost sm" onclick="BQR='';BQX=true;$('#bqp').classList.add('hidden')">ลบ QR</button></div></div></div></div></div>
 <button class="btn w-full" onclick="saveSet(${JSON.stringify(keys).replace(/"/g, '&quot;')})">บันทึกการตั้งค่า</button></div>`;
+  },
+  /* ----- Superadmin: ส่งแจ้งเตือน Push ----- */
+  async notif() {
+    const d = await call('notifList'), mine = st.get('ls_pt') && PON;
+    const rowN = x => `<div class="box space-y-2"><div class="flex justify-between gap-2"><div class="min-w-0"><div class="font-medium">${esc(x.title)}</div><div class="text-sm text-gray-500 break-words">${esc(x.body)}</div></div><span class="text-xs shrink-0 px-2 py-0.5 rounded-full h-fit ${x.active ? 'bg-emerald-50 text-emerald-600' : 'bg-gray-50 text-gray-400'}">${x.active ? 'เปิดอยู่' : 'ปิด/ส่งแล้ว'}</span></div><div class="text-xs text-gray-500">${x.type === 'daily' ? 'ส่งทุกวัน เวลา ' + esc(x.time) + ' น.' : 'ส่งครั้งเดียว ' + esc(x.date) + ' เวลา ' + esc(x.time) + ' น.'} • ${x.sent ? 'ส่งล่าสุด ' + esc(String(x.lastRun).slice(0, 16)) + ' (' + esc(x.lastCount) + ' อุปกรณ์)' : 'ยังไม่เคยส่ง'}</div><div class="flex gap-2">${x.type === 'daily' || (x.active && !x.sent) ? `<button class="btn ghost sm" onclick="notifTog('${x.id}',${!x.active})">${x.active ? 'ปิดใช้งาน' : 'เปิดใช้งาน'}</button>` : ''}<button class="btn ghost sm" onclick="notifDel('${x.id}')">${ic('trash', 'w-4 h-4')} ลบ</button></div></div>`;
+    return `<div class="box space-y-3"><div class="font-semibold flex items-center gap-2">${ic('bell')} ส่งแจ้งเตือนถึงผู้ใช้ทุกคน</div><div class="grid grid-cols-2 gap-3 text-center"><div class="rounded-xl bg-orange-50 p-2"><div class="text-xl font-bold">${d.devices}</div><div class="text-xs text-gray-500">อุปกรณ์ที่เปิดแจ้งเตือน</div></div><div class="rounded-xl bg-orange-50 p-2"><div class="text-xl font-bold">${d.users}</div><div class="text-xs text-gray-500">ผู้ใช้</div></div></div>${mine ? '' : `<div class="rounded-xl bg-red-50 text-red-600 text-sm p-3">เครื่องนี้ยังไม่ได้เปิดรับแจ้งเตือน กดปุ่มรูประฆัง “เปิดแจ้งเตือนบนเครื่องนี้” ในเมนูด้านซ้ายก่อน</div>`}
+${inp('nt', 'หัวข้อแจ้งเตือน')}<textarea id="nb" class="in" rows="3" placeholder="ข้อความแจ้งเตือน"></textarea><button class="btn mint w-full" onclick="notifNow()">${ic('bell')} ส่งทันที</button>
+<div class="rounded-2xl bg-orange-50 p-3 space-y-3"><div class="font-medium">ตั้งเวลาส่งอัตโนมัติ (ใช้หัวข้อ/ข้อความด้านบน)</div><select id="nty" class="in" onchange="$('#ndBox').classList.toggle('hidden',this.value!=='once')"><option value="daily">ทุกวัน ตามเวลาที่กำหนด</option><option value="once">ครั้งเดียว ตามวันและเวลาที่กำหนด</option></select><div id="ndBox" class="hidden"><input id="nd" type="date" class="in"></div><input id="ntm" type="time" class="in" value="09:00"><button class="btn w-full" onclick="notifSave()">${ic('plus')} บันทึกกำหนดการ</button><p class="text-xs text-gray-500">ระบบตรวจกำหนดการทุก 5 นาที ข้อความจึงอาจมาช้ากว่าเวลาที่ตั้งได้ไม่เกินประมาณ 5 นาที (เวลาไทย)</p></div></div>
+<div class="font-semibold">กำหนดการแจ้งเตือน</div>${d.list.length ? d.list.map(rowN).join('') : empty('ยังไม่มีกำหนดการ')}`;
   }
 };
 
@@ -371,6 +411,21 @@ const makeAdm = async () => { if (await busy(() => call('makeAdmin', {key: $('#n
 const clickBan = (id, link) => { link = String(link || '').trim(); if (!link) return; if (!/^[a-z][a-z0-9+.-]*:/i.test(link)) link = 'https://' + link; call('bannerClick', {id}).catch(() => {}); window.open(link, '_blank', 'noopener'); };
 async function setTheme(i) { await call('saveProfile', {theme: i}); ME_T = 0; rr(); }
 async function saveSoc() { if (await busy(() => call('saveProfile', {fbUrl: $('#fb').value, igUrl: $('#ig').value, wantFb: $('#wfb').checked, wantIg: $('#wig').checked}))) { ME_T = 0; toast('บันทึกแล้ว'); } }
+
+/* ---------- Superadmin: จัดการแจ้งเตือน ---------- */
+async function notifNow() {
+  const t = $('#nt').value.trim(), b = $('#nb').value.trim(); if (!t || !b) return toast('กรอกหัวข้อและข้อความให้ครบ', 'warning');
+  if (!(await Swal.fire({title: 'ส่งแจ้งเตือนทันที?', text: 'ส่งถึงทุกอุปกรณ์ที่เปิดรับแจ้งเตือน', showCancelButton: true, confirmButtonText: 'ส่งเลย', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#ff5a1f'})).isConfirmed) return;
+  const r = await busy(() => call('notifSend', {title: t, body: b}));
+  if (r) { await Swal.fire({icon: 'success', title: 'ส่งแล้ว', text: 'สำเร็จ ' + r.sent + ' อุปกรณ์' + (r.fail ? ' • ไม่สำเร็จ ' + r.fail : ''), confirmButtonColor: '#ff5a1f'}); rr(); }
+}
+async function notifSave() {
+  const t = $('#nt').value.trim(), b = $('#nb').value.trim(), ty = $('#nty').value, tm = $('#ntm').value, dt = $('#nd').value;
+  if (!t || !b) return toast('กรอกหัวข้อและข้อความให้ครบ', 'warning'); if (!tm) return toast('เลือกเวลาก่อน', 'warning'); if (ty === 'once' && !dt) return toast('เลือกวันที่ก่อน', 'warning');
+  if (await busy(() => call('notifSave', {title: t, body: b, type: ty, time: tm, date: dt}))) { toast('บันทึกกำหนดการแล้ว'); rr(); }
+}
+async function notifTog(id, on) { if (await busy(() => call('notifToggle', {id, on}))) rr(); }
+async function notifDel(id) { if ((await Swal.fire({title: 'ลบกำหนดการนี้?', icon: 'warning', showCancelButton: true, confirmButtonColor: '#ff5a1f', confirmButtonText: 'ลบ', cancelButtonText: 'ยกเลิก'})).isConfirmed) { await busy(() => call('notifDel', {id})); rr(); } }
 
 /* โพสต์: วางลิงก์แล้วดึงหน้าปก/หัวข้อมาแสดงพรีวิวอัตโนมัติ */
 let PVT = null, PVI = '', PVC = '', PVU = '';
