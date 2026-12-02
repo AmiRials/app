@@ -1,0 +1,12 @@
+{
+  "name": "AmiRials",
+  "short_name": "AmiRials",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fff7ef",
+  "theme_color": "#ff5a1f",
+  "icons": [
+    {"src": "favicon.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}
